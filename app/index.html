@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Record Viewer & Validator</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+
+        .card {
+            background: #ffffff;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0px 2px 10px rgba(0, 0, 0, 0.1);
+            max-width: 550px;
+            margin: 0 auto;
+        }
+
+        .title {
+            font-size: 24px;
+            margin-bottom: 20px;
+            font-weight: bold;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+        }
+
+        .field {
+            margin-bottom: 15px;
+            font-size: 16px;
+            display: flex;
+            align-items: center;
+        }
+
+        .label {
+            font-weight: bold;
+            color: #333;
+            display: inline-block;
+            width: 140px;
+        }
+
+        .value {
+            margin-right: 10px;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+        }
+
+        .status-badge {
+            font-size: 12px;
+            font-weight: bold;
+            padding: 4px 10px;
+            border-radius: 4px;
+            text-transform: uppercase;
+        }
+
+        .badge-valid {
+            background-color: #e6f4ea;
+            color: #137333;
+        }
+
+        .badge-invalid {
+            background-color: #fce8e6;
+            color: #c5221f;
+        }
+
+        /* Summary Box for Combinations */
+        .summary-box {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 6px;
+            border-left: 5px solid #ccc;
+            font-size: 15px;
+        }
+
+        .box-both-valid {
+            background-color: #e6f4ea;
+            border-left-color: #137333;
+            color: #137333;
+        }
+
+        .box-mixed {
+            background-color: #fef7e0;
+            border-left-color: #b06000;
+            color: #b06000;
+        }
+
+        .box-both-invalid {
+            background-color: #fce8e6;
+            border-left-color: #c5221f;
+            color: #c5221f;
+        }
+
+        #loading {
+            color: #666;
+            font-style: italic;
+        }
+
+        .error {
+            color: red;
+            font-weight: bold;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="card">
+        <div class="title">Tax Registration Audit</div>
+        
+        <div id="loading">Loading record...</div>
+
+        <div id="recordData" style="display:none;">
+            <div class="field">
+                <span class="label">Vendor Name:</span>
+                <span id="recName" class="value"></span>
+            </div>
+            <div class="field">
+                <span class="label">PAN Number:</span>
+                <span id="recPAN" class="value"></span>
+                <span id="panStatus" class="status-badge"></span>
+            </div>
+            <div class="field">
+                <span class="label">GST Number:</span>
+                <span id="recGST" class="value"></span>
+                <span id="gstStatus" class="status-badge"></span>
+            </div>
+
+            <!-- This section outputs the dynamic combination message -->
+            <div id="combinationSummary" class="summary-box"></div>
+        </div>
+    </div>
+
+    <!-- Official Zoho Creator Widget SDK -->
+    <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
+
+    <script>
+        // Regex definitions 
+        const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+        const gstRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+
+        ZOHO.CREATOR.init()
+            .then(async function (data) {
+                try {
+                    let recordId = null;
+                    if (data && data.params && data.params.recordID) {
+                        recordId = data.params.recordID;
+                    }
+                    if (!recordId) {
+                        const params = new URLSearchParams(window.location.search);
+                        recordId = params.get("recordID");
+                    }
+                    if (!recordId) {
+                        recordId = "4046514000014163003"; // fallback test ID
+                    }
+
+                    let config = {
+                        appName: "functionality-project-imran",
+                        reportName: "All_Vendors",
+                        id: recordId 
+                    };
+
+                    let response = await ZOHO.CREATOR.API.getRecordById(config);
+                    if (response.code !== 3000 || !response.data) {
+                        throw new Error("Failed to fetch data from Zoho");
+                    }
+
+                    let record = Array.isArray(response.data) ? response.data[0] : response.data;
+                    if (!record) {
+                        document.getElementById("loading").innerHTML = "Record Not Found";
+                        return;
+                    }
+
+                    document.getElementById("loading").style.display = "none";
+                    document.getElementById("recordData").style.display = "block";
+
+                    document.getElementById("recName").innerHTML = record.Name || record.Company_Name || "-";
+
+                    // Sanitize inputs
+                    let panVal = (record.PAN_No || "").trim().toUpperCase();
+                    let gstVal = (record.GST_Number || "").trim().toUpperCase();
+
+                    document.getElementById("recPAN").innerHTML = panVal || "MISSING";
+                    document.getElementById("recGST").innerHTML = gstVal || "MISSING";
+
+                    // ----------------------------------------------------
+                    // EVALUATION LOGIC
+                    // ----------------------------------------------------
+                    
+                    // 1. Verify Lengths & Structural Formats via RegEx
+                    let isPanValidFormat = panRegex.test(panVal);
+                    let isGstValidFormat = gstRegex.test(gstVal);
+
+                    // 2. Verify Cross-match compatibility
+                    let panFromGst = gstVal.substring(2, 12);
+                    let doTaxNumbersMatch = (panVal === panFromGst);
+
+                    // Resolve standalone item states considering cross-match alignment
+                    let isFinalPanValid = isPanValidFormat && (gstVal.length === 0 || doTaxNumbersMatch);
+                    let isFinalGstValid = isGstValidFormat && (panVal.length === 0 || doTaxNumbersMatch);
+
+                    // Update independent UI badges
+                    let panStatusEl = document.getElementById("panStatus");
+                    let gstStatusEl = document.getElementById("gstStatus");
+                    let summaryEl = document.getElementById("combinationSummary");
+
+                    panStatusEl.innerHTML = isFinalPanValid ? "Valid" : "Invalid";
+                    panStatusEl.className = isFinalPanValid ? "status-badge badge-valid" : "status-badge badge-invalid";
+
+                    gstStatusEl.innerHTML = isFinalGstValid ? "Valid" : "Invalid";
+                    gstStatusEl.className = isFinalGstValid ? "status-badge badge-valid" : "status-badge badge-invalid";
+
+                    // ----------------------------------------------------
+                    // COMBINATION MATRIX CONDITIONS
+                    // ----------------------------------------------------
+                    
+                    // COMBINATION 1: Both Valid
+                    if (isFinalPanValid && isFinalGstValid) {
+                        summaryEl.className = "summary-box box-all-valid box-both-valid";
+                        summaryEl.innerHTML = "<strong>Success Combination:</strong> Standalone PAN format is valid, GSTIN structure is correct, and the integrated internal PAN strings match perfectly.";
+                    }
+                    
+                    // COMBINATION 2: PAN Valid, GST Invalid
+                    else if (isFinalPanValid && !isFinalGstValid) {
+                        summaryEl.className = "summary-box box-mixed";
+                        let reason = !isGstValidFormat 
+                            ? "GST field has an incorrect pattern layout or length error." 
+                            : "The PAN parsed from inside the GST does not match your standalone PAN field.";
+                        summaryEl.innerHTML = `<strong>Mixed Combination:</strong> PAN is Valid, but GST is <strong>Invalid</strong>.<br><small>Reason: ${reason}</small>`;
+                    }
+                    
+                    // COMBINATION 3: PAN Invalid, GST Valid
+                    else if (!isFinalPanValid && isFinalGstValid) {
+                        summaryEl.className = "summary-box box-mixed";
+                        let reason = !isPanValidFormat 
+                            ? "Standalone PAN field fails character/digit positional structuring rules."
+                            : "The standalone PAN does not match the parent structural PAN segment found within the GST data.";
+                        summaryEl.innerHTML = `<strong>Mixed Combination:</strong> PAN is <strong>Invalid</strong>, but GST is Valid.<br><small>Reason: ${reason}</small>`;
+                    }
+                    
+                    // COMBINATION 4: Both Invalid
+                    else {
+                        summaryEl.className = "summary-box box-both-invalid";
+                        summaryEl.innerHTML = "<strong>Failed Combination:</strong> Critical data entry error. Both PAN and GST fields have invalid structural characters/lengths or fail cross-validation alignment.";
+                    }
+
+                } catch (error) {
+                    console.error(error);
+                    document.getElementById("loading").innerHTML = "Error processing data.";
+                }
+            });
+    </script>
+
+</body>
+</html>
